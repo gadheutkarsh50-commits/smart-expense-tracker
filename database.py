@@ -1,4 +1,5 @@
 
+
 import sqlite3
 import hashlib
 import secrets
@@ -227,4 +228,3 @@ def get_budget(user_id, month):
 
         result = cursor.fetchone()
         return result[0] if result else 0
-
