@@ -95,34 +95,40 @@ def register_user(name, email, password):
 # 4. LOGIN USER
 # ==========================================
 
+
 def login_user(email, password):
+
+    # Ensure users table exists before login
+    create_user_table()
 
     conn = get_connection()
     cursor = conn.cursor()
 
-    cursor.execute("""
-        SELECT id, name, password_hash, salt
-        FROM users
-        WHERE email = ?
-    """, (email.strip().lower(),))
+    try:
+        cursor.execute("""
+            SELECT id, name, password_hash, salt
+            FROM users
+            WHERE email = ?
+        """, (email.strip().lower(),))
 
-    user = cursor.fetchone()
-    conn.close()
+        user = cursor.fetchone()
 
-    if user:
+        if user:
+            user_id, name, stored_hash, salt = user
 
-        user_id, name, stored_hash, salt = user
+            entered_hash = hash_password(password, salt)
 
-        entered_hash = hash_password(password, salt)
+            if secrets.compare_digest(entered_hash, stored_hash):
+                return {
+                    "id": user_id,
+                    "name": name
+                }
 
-        if secrets.compare_digest(entered_hash, stored_hash):
+        return None
 
-            return {
-                "id": user_id,
-                "name": name
-            }
+    finally:
+        conn.close()
 
-    return None
 
 
 # ==========================================
