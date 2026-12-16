@@ -114,9 +114,9 @@ def register_user(name, email, password):
 # ==========================================
 
 
+
 def login_user(email, password):
 
-    # Ensure users table exists before login
     create_user_table()
 
     conn = get_connection()
@@ -131,21 +131,28 @@ def login_user(email, password):
 
         user = cursor.fetchone()
 
-        if user:
-            user_id, name, stored_hash, salt = user
+        if not user:
+            return None
 
-            entered_hash = hash_password(password, salt)
+        user_id, name, stored_hash, salt = user
 
-            if secrets.compare_digest(entered_hash, stored_hash):
-                return {
-                    "id": user_id,
-                    "name": name
-                }
+        # Old accounts may not have a salt.
+        if not salt or not stored_hash:
+            return None
+
+        entered_hash = hash_password(password, salt)
+
+        if secrets.compare_digest(entered_hash, stored_hash):
+            return {
+                "id": user_id,
+                "name": name
+            }
 
         return None
 
     finally:
         conn.close()
+
 
 
 
