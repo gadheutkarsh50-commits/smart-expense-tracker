@@ -1,25 +1,36 @@
 
+
 import sqlite3
+import hashlib
+import secrets
 
 DB_NAME = "expenses.db"
 
 
 # ==========================================
-# 1. CREATE EXPENSE TABLE
+# DATABASE CONNECTION
 # ==========================================
 
-def create_table():
+def get_connection():
+    return sqlite3.connect(DB_NAME)
 
-    conn = sqlite3.connect(DB_NAME)
+
+# ==========================================
+# 1. CREATE USER TABLE
+# ==========================================
+
+def create_user_table():
+
+    conn = get_connection()
     cursor = conn.cursor()
 
     cursor.execute("""
-        CREATE TABLE IF NOT EXISTS expenses (
+        CREATE TABLE IF NOT EXISTS users (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            amount REAL NOT NULL,
-            category TEXT NOT NULL,
-            expense_date TEXT NOT NULL,
-            description TEXT
+            name TEXT NOT NULL,
+            email TEXT NOT NULL UNIQUE,
+            password_hash TEXT NOT NULL,
+            salt TEXT NOT NULL
         )
     """)
 
@@ -28,38 +39,163 @@ def create_table():
 
 
 # ==========================================
-# 2. ADD EXPENSE
+# 2. PASSWORD HASHING
 # ==========================================
 
-def add_expense(amount, category, expense_date, description):
+def hash_password(password, salt):
 
-    conn = sqlite3.connect(DB_NAME)
+    return hashlib.pbkdf2_hmac(
+        "sha256",
+        password.encode("utf-8"),
+        salt.encode("utf-8"),
+        200000
+    ).hex()
+
+
+# ==========================================
+# 3. REGISTER USER
+# ==========================================
+
+def register_user(name, email, password):
+
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    try:
+
+        salt = secrets.token_hex(16)
+        password_hash = hash_password(password, salt)
+
+        cursor.execute("""
+            INSERT INTO users
+            (name, email, password_hash, salt)
+            VALUES (?, ?, ?, ?)
+        """, (
+            name,
+            email.strip().lower(),
+            password_hash,
+            salt
+        ))
+
+        conn.commit()
+        return True
+
+    except sqlite3.IntegrityError:
+        return False
+
+    finally:
+        conn.close()
+
+
+# ==========================================
+# 4. LOGIN USER
+# ==========================================
+
+def login_user(email, password):
+
+    conn = get_connection()
     cursor = conn.cursor()
 
     cursor.execute("""
-        INSERT INTO expenses
-        (amount, category, expense_date, description)
-        VALUES (?, ?, ?, ?)
-    """, (amount, category, expense_date, description))
+        SELECT id, name, password_hash, salt
+        FROM users
+        WHERE email = ?
+    """, (email.strip().lower(),))
+
+    user = cursor.fetchone()
+    conn.close()
+
+    if user:
+
+        user_id, name, stored_hash, salt = user
+
+        entered_hash = hash_password(password, salt)
+
+        if secrets.compare_digest(entered_hash, stored_hash):
+
+            return {
+                "id": user_id,
+                "name": name
+            }
+
+    return None
+
+
+# ==========================================
+# 5. CREATE EXPENSE TABLE
+# ==========================================
+
+def create_table():
+
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS expenses (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER,
+            amount REAL NOT NULL,
+            category TEXT NOT NULL,
+            expense_date TEXT NOT NULL,
+            description TEXT
+        )
+    """)
+
+    # Add user_id to an older expenses table if needed.
+
+    cursor.execute("PRAGMA table_info(expenses)")
+    columns = [row[1] for row in cursor.fetchall()]
+
+    if "user_id" not in columns:
+        cursor.execute("""
+            ALTER TABLE expenses
+            ADD COLUMN user_id INTEGER
+        """)
 
     conn.commit()
     conn.close()
 
 
 # ==========================================
-# 3. GET ALL EXPENSES
+# 6. ADD EXPENSE
 # ==========================================
 
-def get_all_expenses():
+def add_expense(user_id, amount, category, expense_date, description):
 
-    conn = sqlite3.connect(DB_NAME)
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    cursor.execute("""
+        INSERT INTO expenses
+        (user_id, amount, category, expense_date, description)
+        VALUES (?, ?, ?, ?, ?)
+    """, (
+        user_id,
+        amount,
+        category,
+        expense_date,
+        description
+    ))
+
+    conn.commit()
+    conn.close()
+
+
+# ==========================================
+# 7. GET USER EXPENSES
+# ==========================================
+
+def get_all_expenses(user_id):
+
+    conn = get_connection()
     cursor = conn.cursor()
 
     cursor.execute("""
         SELECT id, amount, category, expense_date, description
         FROM expenses
-        ORDER BY expense_date DESC
-    """)
+        WHERE user_id = ?
+        ORDER BY expense_date DESC, id DESC
+    """, (user_id,))
 
     data = cursor.fetchall()
 
@@ -69,13 +205,19 @@ def get_all_expenses():
 
 
 # ==========================================
-# 4. UPDATE EXPENSE
+# 8. UPDATE EXPENSE
 # ==========================================
 
-def update_expense(expense_id, amount, category,
-                   expense_date, description):
+def update_expense(
+    user_id,
+    expense_id,
+    amount,
+    category,
+    expense_date,
+    description
+):
 
-    conn = sqlite3.connect(DB_NAME)
+    conn = get_connection()
     cursor = conn.cursor()
 
     cursor.execute("""
@@ -84,45 +226,54 @@ def update_expense(expense_id, amount, category,
             category = ?,
             expense_date = ?,
             description = ?
-        WHERE id = ?
-    """, (amount, category, expense_date,
-          description, expense_id))
+        WHERE id = ? AND user_id = ?
+    """, (
+        amount,
+        category,
+        expense_date,
+        description,
+        expense_id,
+        user_id
+    ))
 
     conn.commit()
     conn.close()
 
 
 # ==========================================
-# 5. DELETE EXPENSE
+# 9. DELETE EXPENSE
 # ==========================================
 
-def delete_expense(expense_id):
+def delete_expense(user_id, expense_id):
 
-    conn = sqlite3.connect(DB_NAME)
+    conn = get_connection()
     cursor = conn.cursor()
 
     cursor.execute("""
         DELETE FROM expenses
-        WHERE id = ?
-    """, (expense_id,))
+        WHERE id = ? AND user_id = ?
+    """, (expense_id, user_id))
 
     conn.commit()
     conn.close()
 
 
 # ==========================================
-# 6. CREATE BUDGET TABLE
+# 10. CREATE BUDGET TABLE
 # ==========================================
 
 def create_budget_table():
 
-    conn = sqlite3.connect(DB_NAME)
+    conn = get_connection()
     cursor = conn.cursor()
 
+    # Use a new table so each user has a separate budget.
     cursor.execute("""
-        CREATE TABLE IF NOT EXISTS budgets (
-            month TEXT PRIMARY KEY,
-            amount REAL NOT NULL
+        CREATE TABLE IF NOT EXISTS budgets_v2 (
+            user_id INTEGER NOT NULL,
+            month TEXT NOT NULL,
+            amount REAL NOT NULL,
+            PRIMARY KEY (user_id, month)
         )
     """)
 
@@ -131,121 +282,54 @@ def create_budget_table():
 
 
 # ==========================================
-# 7. SET MONTHLY BUDGET
+# 11. SET MONTHLY BUDGET
 # ==========================================
 
-def set_budget(month, amount):
+def set_budget(user_id, month, amount):
 
-    conn = sqlite3.connect(DB_NAME)
+    conn = get_connection()
     cursor = conn.cursor()
 
     cursor.execute("""
-        INSERT OR REPLACE INTO budgets
-        (month, amount)
-        VALUES (?, ?)
-    """, (month, amount))
+        INSERT INTO budgets_v2 (user_id, month, amount)
+        VALUES (?, ?, ?)
+        ON CONFLICT(user_id, month)
+        DO UPDATE SET amount = excluded.amount
+    """, (user_id, month, amount))
 
     conn.commit()
     conn.close()
 
 
 # ==========================================
-# 8. GET MONTHLY BUDGET
+# 12. GET MONTHLY BUDGET
 # ==========================================
 
-def get_budget(month):
+def get_budget(user_id, month):
 
-    conn = sqlite3.connect(DB_NAME)
+    conn = get_connection()
     cursor = conn.cursor()
 
     cursor.execute("""
         SELECT amount
-        FROM budgets
-        WHERE month = ?
-    """, (month,))
+        FROM budgets_v2
+        WHERE user_id = ? AND month = ?
+    """, (user_id, month))
 
     result = cursor.fetchone()
 
     conn.close()
 
-    if result:
-        return result[0]
-
-    return 0
+    return result[0] if result else 0
 
 
 # ==========================================
-# 9. CREATE BANK IMPORT TABLE
+# 13. CREATE BANK IMPORT TABLE
 # ==========================================
 
 def create_bank_import_table():
 
-    conn = sqlite3.connect(DB_NAME)
-    cursor = conn.cursor()
-
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS bank_imports (
-            transaction_key TEXT PRIMARY KEY
-        )
-    """)
-
-    conn.commit()
-    conn.close()
-
-
-# ==========================================
-# 10. IMPORT BANK STATEMENT EXPENSE
-# ==========================================
-
-def import_bank_expense(amount, category, expense_date,
-                        description, transaction_key):
-
-    conn = sqlite3.connect(DB_NAME)
-    cursor = conn.cursor()
-
-    try:
-
-        cursor.execute("""
-            INSERT INTO bank_imports (transaction_key)
-            VALUES (?)
-        """, (transaction_key,))
-
-        cursor.execute("""
-            INSERT INTO expenses
-            (amount, category, expense_date, description)
-            VALUES (?, ?, ?, ?)
-        """, (amount, category, expense_date, description))
-
-        conn.commit()
-
-        return True
-
-    except sqlite3.IntegrityError:
-
-        conn.rollback()
-
-        return False
-
-    finally:
-
-        conn.close()
-
-
-# ==========================================
-# 11. INITIALIZE ALL TABLES
-# ==========================================
-
-def initialize_database():
-
-    create_table()
-    create_budget_table()
-    create_bank_import_table()
-
-# BANK STATEMENT IMPORT TABLE
-
-def create_bank_import_table():
-
-    conn = sqlite3.connect(DB_NAME)
+    conn = get_connection()
     cursor = conn.cursor()
 
     cursor.execute("""
@@ -260,7 +344,9 @@ def create_bank_import_table():
     conn.close()
 
 
-# IMPORT BANK EXPENSE
+# ==========================================
+# 14. IMPORT BANK EXPENSE
+# ==========================================
 
 def import_bank_expense(
     user_id,
@@ -271,7 +357,7 @@ def import_bank_expense(
     transaction_key
 ):
 
-    conn = sqlite3.connect(DB_NAME)
+    conn = get_connection()
     cursor = conn.cursor()
 
     try:
@@ -303,5 +389,16 @@ def import_bank_expense(
         return False
 
     finally:
-
         conn.close()
+
+
+# ==========================================
+# 15. INITIALIZE DATABASE
+# ==========================================
+
+def initialize_database():
+
+    create_user_table()
+    create_table()
+    create_budget_table()
+    create_bank_import_table()
