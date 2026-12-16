@@ -3,8 +3,12 @@
 import sqlite3
 import hashlib
 import secrets
+import os
 
-DB_NAME = "expenses.db"
+DB_NAME = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)),
+    "expenses.db"
+)
 
 
 # ==========================================
