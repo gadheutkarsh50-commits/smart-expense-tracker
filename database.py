@@ -240,3 +240,68 @@ def initialize_database():
     create_table()
     create_budget_table()
     create_bank_import_table()
+
+# BANK STATEMENT IMPORT TABLE
+
+def create_bank_import_table():
+
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS bank_imports_v2 (
+            user_id INTEGER NOT NULL,
+            transaction_key TEXT NOT NULL,
+            PRIMARY KEY (user_id, transaction_key)
+        )
+    """)
+
+    conn.commit()
+    conn.close()
+
+
+# IMPORT BANK EXPENSE
+
+def import_bank_expense(
+    user_id,
+    amount,
+    category,
+    expense_date,
+    description,
+    transaction_key
+):
+
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+
+    try:
+
+        cursor.execute("""
+            INSERT INTO bank_imports_v2
+            (user_id, transaction_key)
+            VALUES (?, ?)
+        """, (user_id, transaction_key))
+
+        cursor.execute("""
+            INSERT INTO expenses
+            (user_id, amount, category, expense_date, description)
+            VALUES (?, ?, ?, ?, ?)
+        """, (
+            user_id,
+            amount,
+            category,
+            expense_date,
+            description
+        ))
+
+        conn.commit()
+        return True
+
+    except sqlite3.IntegrityError:
+
+        conn.rollback()
+        return False
+
+    finally:
+
+        conn.close()
