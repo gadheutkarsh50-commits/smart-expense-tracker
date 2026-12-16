@@ -23,6 +23,7 @@ def get_connection():
 # 1. CREATE USER TABLE
 # ==========================================
 
+
 def create_user_table():
 
     conn = get_connection()
@@ -34,12 +35,29 @@ def create_user_table():
             name TEXT NOT NULL,
             email TEXT NOT NULL UNIQUE,
             password_hash TEXT NOT NULL,
-            salt TEXT NOT NULL
+            salt TEXT
         )
     """)
 
+    # Check existing columns
+    cursor.execute("PRAGMA table_info(users)")
+    columns = [row[1] for row in cursor.fetchall()]
+
+    # Add salt if missing
+    if "salt" not in columns:
+        cursor.execute("""
+            ALTER TABLE users ADD COLUMN salt TEXT
+        """)
+
+    # Add password_hash if missing
+    if "password_hash" not in columns:
+        cursor.execute("""
+            ALTER TABLE users ADD COLUMN password_hash TEXT
+        """)
+
     conn.commit()
     conn.close()
+
 
 
 # ==========================================
