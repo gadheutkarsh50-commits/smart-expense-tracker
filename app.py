@@ -42,6 +42,9 @@ st.set_page_config(
 # DATABASE INITIALIZATION
 # --------------------------------------------------
 
+from database import create_user_table
+
+create_user_table()
 create_table()
 create_budget_table()
 create_bank_import_table()
